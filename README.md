@@ -65,6 +65,13 @@ If you want to build the examples, use:
     cmake .. -DCMAKE_BUILD_TYPE=<Debug|Release> -DENABLE_TESTING=ON
     cmake --build .
 
+If bvh is a system-installed library (via package manager or via `make install`), you just need:
+
+    find_package(bvh)
+    target_link_library(my_project PUBLIC bvh::v2::bvh)
+
+potentially with `-Dbvh_DIR=/usr/lib/x86_64-linux-gnu/cmake/bvh/v2` since the bvh-config.cmake file ends up in a non-standard directory.
+
 ## C API
 
 The library can be used via a small set of high-level C bindings. These bindings are not enabled by
