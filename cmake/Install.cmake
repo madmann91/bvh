@@ -28,6 +28,13 @@ install(
 include(CMakePackageConfigHelpers)
 set(CMAKE_INSTALL_CMAKEDIR ${CMAKE_INSTALL_LIBDIR}/cmake/bvh/v2/)
 
+# Threads is optional and is discovered in the bvh target's directory.
+get_target_property(bvh_links bvh INTERFACE_LINK_LIBRARIES)
+set(bvh_needs_threads OFF)
+if ("Threads::Threads" IN_LIST bvh_links)
+    set(bvh_needs_threads ON)
+endif()
+
 configure_package_config_file(
     "${PROJECT_SOURCE_DIR}/cmake/bvh-config.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/bvh-config.cmake"
