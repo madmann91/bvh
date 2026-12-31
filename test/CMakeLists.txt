@@ -42,3 +42,14 @@ if (BVH_BUILD_C_API)
             --dir 0 0 -1
             --up 0 1 0)
 endif()
+
+# Load the package in a fresh project without any of our imported targets.
+export(TARGETS bvh NAMESPACE bvh::v2:: FILE "${PROJECT_BINARY_DIR}/bvh-targets.cmake")
+add_test(
+    NAME package_config
+    COMMAND ${CMAKE_COMMAND}
+        -S "${CMAKE_CURRENT_SOURCE_DIR}/package"
+        -B "${CMAKE_CURRENT_BINARY_DIR}/package"
+        -G "${CMAKE_GENERATOR}"
+        "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+        "-Dbvh_DIR=${PROJECT_BINARY_DIR}")
