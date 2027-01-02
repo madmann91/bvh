@@ -66,6 +66,7 @@ protected:
     using PerAxisBins = std::array<Bins, Node::dimension>;
 
     std::vector<size_t> prim_ids_;
+    std::vector<size_t> scratch_;
 
     BVH_ALWAYS_INLINE BinnedSahBuilder(
         std::span<const BBox> bboxes,
@@ -73,6 +74,7 @@ protected:
         const Config& config)
         : TopDownSahBuilder<Node>(bboxes, centers, config)
         , prim_ids_(bboxes.size())
+        , scratch_(bboxes.size())
     {
         std::iota(prim_ids_.begin(), prim_ids_.end(), 0);
     }
@@ -89,11 +91,13 @@ protected:
         auto bin_offset = -bbox.min * bin_scale;
 
         for (size_t i = begin; i < end; ++i) {
-            auto pos = fast_mul_add(centers_[prim_ids_[i]], bin_scale, bin_offset);
+            const size_t prim_id = prim_ids_[i];
+            const auto& prim_bbox = bboxes_[prim_id];
+            auto pos = fast_mul_add(centers_[prim_id], bin_scale, bin_offset);
             static_for<0, Node::dimension>([&] (size_t axis) {
                 size_t index = std::min(BinCount - 1,
                     static_cast<size_t>(robust_max(pos[axis], static_cast<Scalar>(0.))));
-                per_axis_bins[axis][index].add(bboxes_[prim_ids_[i]]);
+                per_axis_bins[axis][index].add(prim_bbox);
             });
         }
     }
@@ -126,6 +130,53 @@ protected:
     }
 
     std::optional<size_t> try_split(const BBox& bbox, size_t begin, size_t end) override {
+        if (end - begin == 2) {
+            const size_t p0 = prim_ids_[begin];
+            const size_t p1 = prim_ids_[begin + 1];
+            const auto diag = bbox.get_diagonal();
+            const auto bin_scale = Vec(BinCount) / diag;
+            const auto bin_offset = -bbox.min * bin_scale;
+            const auto pos0 = fast_mul_add(centers_[p0], bin_scale, bin_offset);
+            const auto pos1 = fast_mul_add(centers_[p1], bin_scale, bin_offset);
+
+            size_t split_axis = Node::dimension;
+            size_t split_bin = 0;
+            static_for<0, Node::dimension>([&] (size_t axis) {
+                if (split_axis == Node::dimension) {
+                    size_t idx0 = std::min(BinCount - 1,
+                        static_cast<size_t>(robust_max(pos0[axis], static_cast<Scalar>(0.))));
+                    size_t idx1 = std::min(BinCount - 1,
+                        static_cast<size_t>(robust_max(pos1[axis], static_cast<Scalar>(0.))));
+                    if (idx0 != idx1) {
+                        split_axis = axis;
+                        split_bin = std::min(idx0, idx1) + 1;
+                    }
+                }
+            });
+
+            auto leaf_cost = config_.sah.get_non_split_cost(begin, end, bbox);
+            if (split_axis == Node::dimension ||
+                config_.sah.get_leaf_cost(0, 1, bboxes_[p0]) +
+                config_.sah.get_leaf_cost(0, 1, bboxes_[p1]) >= leaf_cost)
+            {
+                if (2 <= config_.max_leaf_size)
+                    return std::nullopt;
+                return fallback_split(diag.get_largest_axis(), begin, end);
+            }
+
+            auto split_pos = fast_mul_add(
+                diag[split_axis] / static_cast<Scalar>(BinCount),
+                static_cast<Scalar>(split_bin),
+                bbox.min[split_axis]);
+            bool b0 = centers_[p0][split_axis] < split_pos;
+            bool b1 = centers_[p1][split_axis] < split_pos;
+            if (b0 == b1)
+                return fallback_split(diag.get_largest_axis(), begin, end);
+            if (!b0)
+                std::swap(prim_ids_[begin], prim_ids_[begin + 1]);
+            return std::make_optional(begin + 1);
+        }
+
         PerAxisBins per_axis_bins;
         fill_bins(per_axis_bins, bbox, begin, end);
 
@@ -147,12 +198,25 @@ protected:
             static_cast<Scalar>(best_split.bin_id),
             bbox.min[best_split.axis]);
 
-        size_t index = std::partition(prim_ids_.begin() + begin, prim_ids_.begin() + end,
-            [&] (size_t i) { return centers_[i][best_split.axis] < split_pos; }) - prim_ids_.begin();
-        if (index == begin || index == end)
+        auto* prims = prim_ids_.data();
+        auto* scratch = scratch_.data();
+        const size_t axis = best_split.axis;
+        size_t left = begin;
+        size_t right_count = 0;
+        for (size_t i = begin; i < end; ++i) {
+            const size_t id = prims[i];
+            const size_t is_left = centers_[id][axis] < split_pos;
+            prims[left] = id;
+            scratch[right_count] = id;
+            left += is_left;
+            right_count += is_left ^ 1;
+        }
+        std::copy_n(scratch, right_count, prims + left);
+
+        if (left == begin || left == end)
             return fallback_split(largest_axis, begin, end);
 
-        return std::make_optional(index);
+        return std::make_optional(left);
     }
 };
 
